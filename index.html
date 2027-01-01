@@ -1,0 +1,633 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>NB0 DUMPER · WEB IO</title>
+<style>
+  :root{
+    --bg:#0b0d10; --panel:#11151b; --line:#1e2630; --txt:#d7e0ea;
+    --dim:#7b8896; --acc:#7cf29c; --warn:#ffcc66; --err:#ff6b6b;
+    --mono: ui-monospace, "Cascadia Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;background:var(--bg);color:var(--txt);
+    font-family:var(--mono);font-size:13px;line-height:1.45}
+  header{display:flex;align-items:center;justify-content:space-between;
+    padding:10px 14px;border-bottom:1px solid var(--line);background:var(--panel)}
+  header h1{margin:0;font-size:13px;letter-spacing:.12em;font-weight:600}
+  header .tag{color:var(--acc);font-size:11px;border:1px solid var(--line);
+    padding:2px 8px;border-radius:4px}
+  main{display:grid;grid-template-columns: 280px 1fr;height:calc(100vh - 45px)}
+  @media (max-width:820px){main{grid-template-columns:1fr;grid-template-rows:auto 1fr}}
+  aside{border-right:1px solid var(--line);background:var(--panel);
+    padding:12px;overflow:auto}
+  section.pane{padding:12px 14px;overflow:auto}
+  .label{color:var(--dim);font-size:11px;letter-spacing:.08em;
+    text-transform:uppercase;margin:14px 0 6px}
+  .label:first-child{margin-top:0}
+  select,input[type=text],input[type=number],textarea{
+    width:100%;background:#0e1218;color:var(--txt);border:1px solid var(--line);
+    border-radius:4px;padding:7px 8px;font-family:var(--mono);font-size:12px;
+    outline:none}
+  select:focus,input:focus,textarea:focus{border-color:var(--acc)}
+  textarea{resize:vertical;min-height:110px}
+  button{background:#16202b;color:var(--txt);border:1px solid var(--line);
+    border-radius:4px;padding:8px 12px;font-family:var(--mono);font-size:12px;
+    cursor:pointer;letter-spacing:.04em}
+  button:hover{border-color:var(--acc);color:var(--acc)}
+  button.primary{background:#12261c;border-color:#245c3b;color:var(--acc)}
+  button.primary:hover{background:#183a28}
+  .row{display:flex;gap:8px;margin-top:8px;flex-wrap:wrap}
+  .row button{flex:1}
+  .badge{display:inline-block;font-size:10px;padding:1px 6px;border-radius:3px;
+    border:1px solid var(--line);color:var(--dim);margin-left:6px}
+  .badge.ok{color:var(--acc);border-color:#245c3b}
+  .badge.bad{color:var(--err);border-color:#5c2424}
+  .badge.warn{color:var(--warn);border-color:#5c4a24}
+  pre{background:#070a0e;border:1px solid var(--line);border-radius:4px;
+    padding:10px;margin:8px 0 0;overflow:auto;max-height:46vh;font-size:12px;
+    white-space:pre-wrap;word-break:break-word}
+  .tabs{display:flex;gap:4px;border-bottom:1px solid var(--line);
+    padding:0 14px;background:var(--panel)}
+  .tab{padding:9px 12px;font-size:12px;color:var(--dim);cursor:pointer;
+    border-bottom:2px solid transparent;letter-spacing:.06em}
+  .tab.active{color:var(--acc);border-bottom-color:var(--acc)}
+  .hint{color:var(--dim);font-size:11px;margin-top:4px;line-height:1.4}
+  .kv{display:grid;grid-template-columns:auto 1fr;gap:4px 10px;font-size:12px;
+    margin-top:8px}
+  .kv div:nth-child(odd){color:var(--dim)}
+  footer{border-top:1px solid var(--line);padding:6px 14px;color:var(--dim);
+    font-size:11px;background:var(--panel);position:fixed;bottom:0;left:0;right:0;
+    display:flex;justify-content:space-between}
+  main{padding-bottom:30px}
+</style>
+</head>
+<body>
+<header>
+  <h1>NB0 DUMPER · WEB IO</h1>
+  <span class="tag">L17 · L08 · L01</span>
+</header>
+
+<main>
+  <aside>
+    <div class="label">Target</div>
+    <select id="mode">
+      <option value="file">Import file (APK / ELF / PE / WASM)</option>
+      <option value="url">Fetch URL (CORS-permitting)</option>
+      <option value="bytes">Paste hex / bytes</option>
+      <option value="adb">ADB target (via local bridge)</option>
+    </select>
+    <div class="hint">Select how the dumper gets its target. All processing is local in-browser unless you hit Fetch.</div>
+
+    <div id="pane-file">
+      <div class="label">File</div>
+      <input id="file" type="file">
+      <div class="hint">APK/DEX, ELF, PE, WASM, or any binary. Nothing is uploaded — parsed via FileReader locally.</div>
+    </div>
+
+    <div id="pane-url" style="display:none">
+      <div class="label">URL</div>
+      <input id="url" type="text" placeholder="https://…">
+      <div class="hint">Remote host must send CORS headers. Otherwise use Import file.</div>
+    </div>
+
+    <div id="pane-bytes" style="display:none">
+      <div class="label">Hex bytes</div>
+      <textarea id="hex" placeholder="7f 45 4c 46 02 01 01 00 …"></textarea>
+      <div class="hint">Whitespace-insensitive hex. Odd nibble count is padded.</div>
+    </div>
+
+    <div id="pane-adb" style="display:none">
+      <div class="label">ADB package</div>
+      <input id="pkg" type="text" placeholder="com.example.app">
+      <div class="hint">Needs a local ADB bridge (e.g. adb reverse tcp:7777 tcp:7777 + a small HTTP relay). Browsers cannot talk to ADB directly.</div>
+    </div>
+
+    <div class="label">Scan options</div>
+    <label><input type="checkbox" id="opt-strings" checked> Extract strings</label><br>
+    <label><input type="checkbox" id="opt-headers" checked> Parse headers (ELF / PE / WASM)</label><br>
+    <label><input type="checkbox" id="opt-dex" checked> Parse DEX classes (APK/DEX)</label><br>
+    <label><input type="checkbox" id="opt-sigs" checked> Apply known signatures</label><br>
+    <label><input type="checkbox" id="opt-xor"> Brute 1-byte XOR (flag-like)</label><br>
+    <div class="label">Min string length</div>
+    <input id="minlen" type="number" value="4" min="3" max="32">
+
+    <div class="row">
+      <button class="primary" id="run">Run dump</button>
+      <button id="clear">Clear</button>
+    </div>
+    <div class="row">
+      <button id="save">Save outputs</button>
+    </div>
+    <div class="hint" id="outdir-hint">Outputs save to your browser's Downloads folder (or a folder you pick if you use the File System Access API).</div>
+  </aside>
+
+  <section class="pane">
+    <div class="tabs">
+      <div class="tab active" data-tab="summary">Summary</div>
+      <div class="tab" data-tab="headers">Headers</div>
+      <div class="tab" data-tab="strings">Strings</div>
+      <div class="tab" data-tab="sigs">Signatures</div>
+      <div class="tab" data-tab="classes">Classes</div>
+      <div class="tab" data-tab="log">Log</div>
+    </div>
+
+    <div id="tab-summary">
+      <div class="kv" id="summary"></div>
+      <pre id="preview">No target loaded.</pre>
+    </div>
+    <div id="tab-headers" style="display:none"><pre id="headers">—</pre></div>
+    <div id="tab-strings" style="display:none"><pre id="strings">—</pre></div>
+    <div id="tab-sigs" style="display:none"><pre id="sigs">—</pre></div>
+    <div id="tab-classes" style="display:none"><pre id="classes">—</pre></div>
+    <div id="tab-log" style="display:none"><pre id="log">ready.</pre></div>
+  </section>
+</main>
+
+<footer>
+  <span id="stat">ready</span>
+  <span id="stat2">local · read-only · no upload</span>
+</footer>
+
+<script>
+"use strict";
+
+/* ------------------------------------------------------------------ *
+ *  UI state
+ * ------------------------------------------------------------------ */
+const $ = id => document.getElementById(id);
+const state = {
+  bytes: null,
+  name: "",
+  results: { headers: null, strings: [], sigs: [], classes: [], xor: [] },
+  outDirHandle: null,
+};
+
+const tabs = document.querySelectorAll(".tab");
+tabs.forEach(t => t.onclick = () => {
+  tabs.forEach(x => x.classList.remove("active"));
+  t.classList.add("active");
+  ["summary","headers","strings","sigs","classes","log"].forEach(k => {
+    $("tab-"+k).style.display = (t.dataset.tab === k) ? "" : "none";
+  });
+});
+
+function log(msg){
+  const el = $("log");
+  el.textContent += "\n" + msg;
+  el.scrollTop = el.scrollHeight;
+  $("stat").textContent = msg;
+}
+
+$("mode").onchange = () => {
+  const m = $("mode").value;
+  $("pane-file").style.display  = m === "file"  ? "" : "none";
+  $("pane-url").style.display   = m === "url"   ? "" : "none";
+  $("pane-bytes").style.display = m === "bytes" ? "" : "none";
+  $("pane-adb").style.display   = m === "adb"   ? "" : "none";
+};
+
+$("clear").onclick = () => {
+  state.bytes = null; state.name = ""; state.results = { headers:null, strings:[], sigs:[], classes:[], xor:[] };
+  $("preview").textContent = "No target loaded.";
+  $("headers").textContent = "—";
+  $("strings").textContent = "—";
+  $("sigs").textContent = "—";
+  $("classes").textContent = "—";
+  $("summary").innerHTML = "";
+  $("log").textContent = "cleared.";
+  $("stat").textContent = "ready";
+};
+
+/* ------------------------------------------------------------------ *
+ *  Binary helpers
+ * ------------------------------------------------------------------ */
+const td = new TextDecoder("utf-8", {fatal:false});
+const u16 = (b,o) => b[o] | (b[o+1]<<8);
+const u32 = (b,o) => (b[o] | (b[o+1]<<8) | (b[o+2]<<16) | (b[o+3]<<24)) >>> 0;
+const u64 = (b,o) => {
+  const lo = u32(b,o), hi = u32(b,o+4);
+  return BigInt(lo) | (BigInt(hi) << 32n);
+};
+const hex8  = n => "0x" + n.toString(16).padStart(2,"0");
+const hex16 = n => "0x" + n.toString(16).padStart(4,"0");
+const hex32 = n => "0x" + (n>>>0).toString(16).padStart(8,"0");
+
+function readULEB(b, o, end){
+  let r = 0, s = 0;
+  while (o < end) {
+    const c = b[o++];
+    r |= (c & 0x7f) << s;
+    if (!(c & 0x80)) break;
+    s += 7;
+  }
+  return [r, o];
+}
+
+/* ------------------------------------------------------------------ *
+ *  File readers
+ * ------------------------------------------------------------------ */
+async function loadFile(file){
+  const buf = await file.arrayBuffer();
+  state.bytes = new Uint8Array(buf);
+  state.name = file.name;
+  log(`loaded ${file.name} · ${state.bytes.length} bytes`);
+}
+
+async function loadUrl(url){
+  log(`fetching ${url} …`);
+  const r = await fetch(url, {mode:"cors"});
+  if (!r.ok) throw new Error("fetch " + r.status);
+  const buf = await r.arrayBuffer();
+  state.bytes = new Uint8Array(buf);
+  state.name = url.split("/").pop() || "download";
+  log(`fetched ${state.bytes.length} bytes`);
+}
+
+function loadHex(text){
+  const clean = text.replace(/[^0-9a-fA-F]/g,"");
+  const padded = clean.length % 2 ? clean + "0" : clean;
+  const out = new Uint8Array(padded.length/2);
+  for (let i=0;i<out.length;i++) out[i] = parseInt(padded.substr(i*2,2),16);
+  state.bytes = out;
+  state.name = "pasted.bin";
+  log(`parsed ${out.length} bytes from hex`);
+}
+
+/* ------------------------------------------------------------------ *
+ *  Header parsers
+ * ------------------------------------------------------------------ */
+function parseELF(b){
+  if (b.length < 0x40) return {error:"too short"};
+  const cls = b[4] === 2 ? 64 : 32;
+  const le  = b[5] === 1;
+  const r16 = o => le ? u16(b,o) : (b[o]<<8)|b[o+1];
+  const r32 = o => le ? u32(b,o) : ((b[o]<<24)|(b[o+1]<<16)|(b[o+2]<<8)|b[o+3])>>>0;
+  const r64 = o => le ? u64(b,o) : (BigInt(r32(o))<<32n) | BigInt(r32(o+4));
+  const type = r16(16), machine = r16(18), entry = cls===64 ? r64(24) : BigInt(r32(24));
+  const phoff = cls===64 ? r64(32) : BigInt(r32(28));
+  const shoff = cls===64 ? r64(40) : BigInt(r32(32));
+  const phentsize = r16(cls===64?54:42), phnum = r16(cls===64?56:44);
+  const shentsize = r16(cls===64?58:46), shnum = r16(cls===64?60:48);
+  const machines = {0x03:"x86",0x3e:"x86_64",0x28:"ARM",0xb7:"AArch64",0xf3:"RISC-V",0x08:"MIPS"};
+  const types = {1:"REL",2:"EXEC",3:"DYN (PIE/shared)",4:"CORE"};
+  return {
+    magic:"ELF", class:cls+"-bit", endian: le ? "little" : "big",
+    type: types[type] || hex16(type),
+    machine: machines[machine] || hex16(machine),
+    entry: "0x" + entry.toString(16),
+    phoff: "0x" + phoff.toString(16), phnum,
+    shoff: "0x" + shoff.toString(16), shnum,
+    phentsize, shentsize,
+  };
+}
+
+function parsePE(b){
+  if (b.length < 0x40 || b[0]!==0x4d || b[1]!==0x5a) return {error:"not MZ"};
+  const peOff = u32(b, 0x3c);
+  if (peOff+4 > b.length || b[peOff]!==0x50 || b[peOff+1]!==0x45) return {error:"no PE sig"};
+  const coff = peOff + 4;
+  const machine = u16(b, coff);
+  const sections = u16(b, coff+2);
+  const timestamp = u32(b, coff+4);
+  const optSize = u16(b, coff+16);
+  const chars = u16(b, coff+18);
+  const opt = coff + 20;
+  const magic = u16(b, opt);
+  const is64 = magic === 0x20b;
+  const machines = {0x14c:"x86",0x8664:"x86_64",0xaa64:"ARM64",0x1c0:"ARM"};
+  const d = {
+    magic:"PE", machine: machines[machine] || hex16(machine),
+    sections, timestamp: "0x"+timestamp.toString(16),
+    optSize, chars: "0x"+chars.toString(16),
+    pe32plus: is64, magicOpt: hex16(magic),
+  };
+  if (is64 && opt + 0x70 <= b.length) {
+    d.imageBase = "0x"+u64(b, opt+0x18).toString(16);
+    d.entry     = "0x"+u32(b, opt+0x10).toString(16);
+  } else if (opt + 0x40 <= b.length) {
+    d.imageBase = "0x"+u32(b, opt+0x1c).toString(16);
+    d.entry     = "0x"+u32(b, opt+0x10).toString(16);
+  }
+  return d;
+}
+
+function parseWASM(b){
+  if (b.length < 8 || b[0]!==0x00 || b[1]!==0x61 || b[2]!==0x73 || b[3]!==0x6d)
+    return {error:"not WASM"};
+  const version = u32(b,4);
+  let o = 8, sections = [];
+  while (o < b.length) {
+    const id = b[o++];
+    let size; [size,o] = readULEB(b,o,b.length);
+    const names = ["custom","type","import","function","table","memory","global","export","start","element","code","data","datacount"];
+    sections.push({id, name: names[id] || "?", size});
+    o += size;
+  }
+  return {magic:"WASM", version, sections};
+}
+
+/* ------------------------------------------------------------------ *
+ *  Strings extractor
+ * ------------------------------------------------------------------ */
+function extractStrings(b, minLen){
+  const out = [];
+  let cur = [], start = -1;
+  for (let i=0;i<b.length;i++){
+    const c = b[i];
+    const printable = c>=0x20 && c<0x7f;
+    if (printable){
+      if (!cur.length) start = i;
+      cur.push(c);
+    } else {
+      if (cur.length >= minLen) out.push({off:start, s:td.decode(new Uint8Array(cur))});
+      cur = [];
+    }
+  }
+  if (cur.length >= minLen) out.push({off:start, s:td.decode(new Uint8Array(cur))});
+  return out;
+}
+
+/* ------------------------------------------------------------------ *
+ *  Signatures (lab signature scanner; add your own here)
+ * ------------------------------------------------------------------ */
+const SIGS = [
+  {name:"ELF",       hex:"7f 45 4c 46"},
+  {name:"PE/MZ",     hex:"4d 5a"},
+  {name:"WASM",      hex:"00 61 73 6d"},
+  {name:"DEX",       hex:"64 65 78 0a"},
+  {name:"ZIP/APK",   hex:"50 4b 03 04"},
+  {name:"GZIP",      hex:"1f 8b 08"},
+  {name:"PNG",       hex:"89 50 4e 47 0d 0a 1a 0a"},
+  {name:"JPEG",      hex:"ff d8 ff"},
+  {name:"PDF",       hex:"25 50 44 46"},
+  {name:"SQLite",    hex:"53 51 4c 69 74 65 20 66 6f 72 6d 61 74 20 33 00"},
+  {name:"OpenSSL?",  hex:"4f 70 65 6e 53 53 4c"},
+];
+
+function parseSig(h){
+  return h.trim().split(/\s+/).map(x => x === "??" ? -1 : parseInt(x,16));
+}
+
+function scanSigs(b){
+  const out = [];
+  for (const s of SIGS){
+    const p = parseSig(s.hex);
+    let count = 0, first = -1;
+    outer: for (let i=0;i+p.length<=b.length;i++){
+      for (let j=0;j<p.length;j++){
+        if (p[j] === -1) continue;
+        if (b[i+j] !== p[j]) continue outer;
+      }
+      if (first < 0) first = i;
+      count++;
+      if (count > 1000) break;
+    }
+    if (count) out.push({name:s.name, first, count});
+  }
+  return out;
+}
+
+/* ------------------------------------------------------------------ *
+ *  APK / DEX walker (light — just DEX class list + string ids)
+ * ------------------------------------------------------------------ */
+function parseDEXAt(b, base, hdr){
+  if (base + 0x70 > b.length) return null;
+  const magic = td.decode(b.subarray(base, base+8)).replace(/\0+$/,"");
+  const size = u32(b, base+0x20);
+  const strOff  = u32(b, base+0x3c);
+  const strCount = u32(b, base+0x38);
+  const typeCount = u32(b, base+0x40);
+  const typeOff  = u32(b, base+0x44);
+  const classCount = u32(b, base+0x60);
+  const classOff   = u32(b, base+0x64);
+
+  const strings = [];
+  for (let i=0;i<Math.min(strCount, 5000);i++){
+    const off = u32(b, base + strOff + i*4);
+    let [len, p] = readULEB(b, base + off, b.length);
+    strings.push(td.decode(b.subarray(p, p + Math.min(len, 120))));
+  }
+  const classes = [];
+  for (let i=0;i<Math.min(classCount, 2000);i++){
+    const dataOff = u32(b, base + classOff + i*32 + 24);
+    if (!dataOff) continue;
+    classes.push({classIdx: u32(b, base + classOff + i*32), dataOff});
+  }
+  return {
+    magic, size, strCount, typeCount, classCount,
+    strings, classes,
+  };
+}
+
+function scanAPK(b){
+  // zip central directory walk — minimal
+  const eocdSig = [0x50,0x4b,0x05,0x06];
+  let eocd = -1;
+  for (let i=b.length-22; i>=Math.max(0,b.length-65557); i--){
+    if (b[i]===0x50&&b[i+1]===0x4b&&b[i+2]===0x05&&b[i+3]===0x06){ eocd=i; break; }
+  }
+  if (eocd < 0) return null;
+  const cdCount = u16(b, eocd+10);
+  const cdSize  = u32(b, eocd+12);
+  const cdOff   = u32(b, eocd+16);
+  if (cdOff + cdSize > b.length) return null;
+  const entries = [];
+  let p = cdOff;
+  for (let i=0;i<cdCount;i++){
+    if (b[p]!==0x50||b[p+1]!==0x4b||b[p+2]!==0x01||b[p+3]!==0x02) break;
+    const compSize = u32(b, p+20);
+    const nameLen  = u16(b, p+28);
+    const extraLen = u16(b, p+30);
+    const commLen  = u16(b, p+32);
+    const localOff = u32(b, p+42);
+    const name = td.decode(b.subarray(p+46, p+46+nameLen));
+    entries.push({name, compSize, localOff});
+    p += 46 + nameLen + extraLen + commLen;
+  }
+  const dexes = [];
+  for (const e of entries){
+    if (!e.name.match(/classes\d*\.dex$/)) continue;
+    const lh = e.localOff;
+    if (b[lh]!==0x50||b[lh+1]!==0x4b||b[lh+2]!==0x03||b[lh+3]!==0x04) continue;
+    const nl = u16(b, lh+26), el = u16(b, lh+28);
+    const dataStart = lh + 30 + nl + el;
+    // only handle stored (method 0) for zero-dep
+    const method = u16(b, lh+8);
+    if (method !== 0) continue;
+    const d = parseDEXAt(b, dataStart, null);
+    if (d) dexes.push({entry:e.name, ...d});
+  }
+  return {entries, dexes};
+}
+
+/* ------------------------------------------------------------------ *
+ *  XOR brute (flag-style)
+ * ------------------------------------------------------------------ */
+function xorBrute(b){
+  const needles = ["flag", "FLAG", "CTF", "nb0", "NB0", "pass", "key"];
+  const out = [];
+  for (let k=1;k<256;k++){
+    for (const n of needles){
+      const pat = [...n].map(c=>c.charCodeAt(0)^k);
+      outer: for (let i=0;i+pat.length<=b.length;i++){
+        for (let j=0;j<pat.length;j++) if (b[i+j]!==pat[j]) continue outer;
+        out.push({key:k, needle:n, off:i});
+        break;
+      }
+    }
+  }
+  return out.slice(0,200);
+}
+
+/* ------------------------------------------------------------------ *
+ *  Main run
+ * ------------------------------------------------------------------ */
+$("run").onclick = async () => {
+  try {
+    $("stat").textContent = "loading…";
+    if (!state.bytes) {
+      const m = $("mode").value;
+      if (m === "file") {
+        const f = $("file").files[0];
+        if (!f) { log("no file selected"); return; }
+        await loadFile(f);
+      } else if (m === "url") {
+        const u = $("url").value.trim();
+        if (!u) { log("no URL"); return; }
+        await loadUrl(u);
+      } else if (m === "bytes") {
+        const h = $("hex").value.trim();
+        if (!h) { log("no hex"); return; }
+        loadHex(h);
+      } else if (m === "adb") {
+        log("ADB bridge not connected. This web tool cannot speak ADB directly.");
+        return;
+      }
+    }
+    if (!state.bytes) return;
+
+    const b = state.bytes;
+    const minLen = Math.max(3, Math.min(64, parseInt($("minlen").value||"4",10)));
+
+    const headers = {};
+    if ($("opt-headers").checked){
+      if (b[0]===0x7f && b[1]===0x45 && b[2]===0x4c && b[3]===0x46)
+        headers.elf = parseELF(b);
+      if (b[0]===0x4d && b[1]===0x5a)
+        headers.pe = parsePE(b);
+      if (b[0]===0x00 && b[1]===0x61 && b[2]===0x73 && b[3]===0x6d)
+        headers.wasm = parseWASM(b);
+      if (b[0]===0x50 && b[1]===0x4b)
+        headers.zip = scanAPK(b);
+    }
+
+    const strings = $("opt-strings").checked ? extractStrings(b, minLen) : [];
+    const sigs    = $("opt-sigs").checked ? scanSigs(b) : [];
+    const classes = [];
+    if ($("opt-dex").checked && headers.zip && headers.zip.dexes){
+      for (const d of headers.zip.dexes)
+        for (const s of d.strings)
+          if (/^L[A-Za-z0-9_\/$]+;$/.test(s))
+            classes.push(s);
+    }
+    const xor = $("opt-xor").checked ? xorBrute(b) : [];
+
+    state.results = { headers, strings, sigs, classes, xor };
+
+    /* render */
+    const sm = [
+      ["name", state.name],
+      ["size", b.length + " bytes"],
+      ["magic", [...b.slice(0,8)].map(x=>hex8(x)).join(" ")],
+      ["strings", strings.length],
+      ["sigs", sigs.length],
+      ["classes", classes.length],
+      ["xor hits", xor.length],
+    ];
+    $("summary").innerHTML = sm.map(([k,v]) => `<div>${k}</div><div>${v}</div>`).join("");
+    $("preview").textContent =
+      [...b.slice(0,256)].map((x,i)=>hex8(x)+((i+1)%16?" ":"\n")).join("");
+
+    $("headers").textContent = JSON.stringify(headers, null, 2);
+    $("strings").textContent = strings.slice(0,2000)
+      .map(x => `@${x.off.toString(16).padStart(8,"0")}  ${x.s}`).join("\n") || "(none)";
+    $("sigs").textContent = sigs
+      .map(s => `[${s.name}] first=@${s.first.toString(16)}  hits=${s.count}`)
+      .join("\n") || "(none)";
+    $("classes").textContent = classes.slice(0,2000).join("\n") || "(none)";
+
+    log(`dump complete · ${strings.length} strings · ${sigs.length} sigs`);
+    $("stat2").textContent = "dump ready";
+  } catch (e) {
+    log("ERROR: " + e.message);
+    $("stat").textContent = "error";
+  }
+};
+
+/* ------------------------------------------------------------------ *
+ *  Save outputs — Downloads / File System Access
+ * ------------------------------------------------------------------ */
+async function saveOutputs(){
+  const r = state.results;
+  if (!state.bytes){ log("nothing to save"); return; }
+  const base = state.name.replace(/\.[^.]+$/,"") || "dump";
+  const out = {
+    [`${base}.summary.json`]: JSON.stringify({
+      name: state.name, size: state.bytes.length,
+      headers: r.headers, sigs: r.sigs,
+      stringCount: r.strings.length,
+      classCount: r.classes.length,
+      xorCount: r.xor.length,
+    }, null, 2),
+    [`${base}.strings.txt`]: r.strings.map(x=>x.s).join("\n"),
+    [`${base}.sigs.txt`]: r.sigs.map(s=>`${s.name} @${s.first.toString(16)} x${s.count}`).join("\n"),
+    [`${base}.classes.txt`]: r.classes.join("\n"),
+    [`${base}.headers.json`]: JSON.stringify(r.headers, null, 2),
+    [`${base}.hex.txt`]: [...state.bytes.slice(0,4096)].map((x,i)=>hex8(x)+((i+1)%16?" ":"\n")).join(""),
+  };
+
+  // prefer File System Access API when available
+  if (window.showDirectoryPicker){
+    try {
+      if (!state.outDirHandle)
+        state.outDirHandle = await window.showDirectoryPicker({mode:"readwrite"});
+      for (const [name, content] of Object.entries(out)){
+        const fh = await state.outDirHandle.getFileHandle(name, {create:true});
+        const w = await fh.createWritable();
+        await w.write(content);
+        await w.close();
+      }
+      log(`saved ${Object.keys(out).length} files to chosen directory`);
+      $("stat2").textContent = "saved (FS Access)";
+      return;
+    } catch (e) {
+      log("FS Access failed, falling back to Downloads: " + e.message);
+    }
+  }
+
+  // fallback: anchor-download into Downloads
+  for (const [name, content] of Object.entries(out)){
+    const blob = new Blob([content], {type:"text/plain"});
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url; a.download = name;
+    document.body.appendChild(a); a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  }
+  log(`saved ${Object.keys(out).length} files to Downloads`);
+  $("stat2").textContent = "saved (Downloads)";
+}
+$("save").onclick = saveOutputs;
+
+/* ------------------------------------------------------------------ *
+ *  Boot
+ * ------------------------------------------------------------------ */
+log("NB0 web dumper ready · local · read-only · no upload");
+log("pick a target, tick options, Run dump, then Save outputs.");
+$("stat2").textContent = "local · read-only · no upload";
+</script>
+</body>
+</html>
